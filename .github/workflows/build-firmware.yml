@@ -1,0 +1,193 @@
+name: Build Xiaomi AX3000T (ImmortalWrt 25.12 + Nikki)
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: build-ax3000t-mtkuboot
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  SOURCE_REPO: https://github.com/chasey-dev/immortalwrt-mt798x-rebase.git
+  SOURCE_BRANCH: "25.12"
+  TZ: Asia/Shanghai
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost
+          sudo swapoff -a || true
+          sudo rm -f /mnt/swapfile
+          df -hT
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache cmake cpio curl device-tree-compiler dos2unix fastjar file flex \
+            gawk gettext gcc-multilib g++-multilib git gperf haveged help2man intltool jq \
+            libc6-dev-i386 libelf-dev libfuse-dev libglib2.0-dev libgmp3-dev libltdl-dev \
+            libmpc-dev libmpfr-dev libncurses5-dev libncursesw5-dev libreadline-dev \
+            libssl-dev libtool lrzsz genisoimage msmtp nano ninja-build p7zip p7zip-full \
+            patch perl pkgconf python3 python3-pip libpython3-dev qemu-utils rsync scons \
+            squashfs-tools subversion swig texinfo uglifyjs upx-ucl unzip vim wget xmlto \
+            xxd zlib1g-dev
+          sudo apt-get clean
+
+      - name: Clone source
+        run: |
+          git clone --depth=1 --branch "$SOURCE_BRANCH" "$SOURCE_REPO" openwrt
+
+      - name: Prepare feeds and config
+        run: |
+          bash scripts/prepare-build.sh \
+            "$GITHUB_WORKSPACE/openwrt" \
+            "$GITHUB_WORKSPACE/configs/xiaomi-ax3000t-mtkuboot.config"
+
+      - name: Update feeds
+        working-directory: openwrt
+        run: ./scripts/feeds update -a
+
+      - name: Install feeds
+        working-directory: openwrt
+        run: ./scripts/feeds install -a
+
+      - name: Generate and validate config
+        working-directory: openwrt
+        run: |
+          set -euo pipefail
+          make defconfig
+
+          for sym in \
+            CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_xiaomi_mi-router-ax3000t-mtkuboot=y \
+            CONFIG_LUCI_LANG_zh_Hans=y \
+            CONFIG_PACKAGE_default-settings-chn=y \
+            CONFIG_PACKAGE_luci-theme-argon=y \
+            CONFIG_PACKAGE_luci-app-turboacc-mtk=y \
+            CONFIG_PACKAGE_luci-i18n-turboacc-mtk-zh-cn=y \
+            CONFIG_PACKAGE_kmod-mediatek_hnat=y \
+            CONFIG_PACKAGE_kmod-mt_wifi=y \
+            CONFIG_PACKAGE_mtwifi-cfg-ucode=y \
+            CONFIG_PACKAGE_luci-app-mtwifi-cfg=y \
+            CONFIG_PACKAGE_luci-i18n-mtwifi-cfg-zh-cn=y \
+            CONFIG_PACKAGE_nikki=y \
+            CONFIG_PACKAGE_luci-app-nikki=y \
+            CONFIG_PACKAGE_luci-i18n-nikki-zh-cn=y \
+            CONFIG_PACKAGE_mihomo-meta=y; do
+            grep -qx "$sym" .config || {
+              echo "missing in .config: $sym" >&2
+              exit 1
+            }
+          done
+
+          extra="$(grep -E '^CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_.*=y$' .config \
+            | grep -v 'xiaomi_mi-router-ax3000t-mtkuboot' || true)"
+          [ -z "$extra" ] || {
+            echo "unexpected device profiles selected: $extra" >&2
+            exit 1
+          }
+
+          echo "Config validation passed"
+
+      - name: Download sources
+        working-directory: openwrt
+        run: |
+          make download -j"$(nproc)" || make download -j1
+          find dl -type f -size -1024c -print -delete
+
+      - name: Compile firmware
+        working-directory: openwrt
+        run: |
+          make -j"$(nproc)" || make -j1 V=s
+
+      - name: Collect and validate firmware
+        id: collect
+        run: |
+          set -euo pipefail
+          mkdir -p firmware
+          find openwrt/bin/targets/mediatek/filogic -maxdepth 1 -type f \
+            -exec cp -v {} firmware/ \;
+
+          for pattern in \
+            '*xiaomi_mi-router-ax3000t-mtkuboot*factory.bin' \
+            '*xiaomi_mi-router-ax3000t-mtkuboot*sysupgrade.bin' \
+            'sha256sums' \
+            '*.manifest'; do
+            compgen -G "firmware/$pattern" >/dev/null || {
+              echo "missing firmware/$pattern" >&2
+              exit 1
+            }
+          done
+
+          manifest="$(ls firmware/*.manifest | head -n 1)"
+          for pkg in \
+            luci-theme-argon luci-app-turboacc-mtk luci-i18n-turboacc-mtk-zh-cn \
+            kmod-mediatek_hnat kmod-mt_wifi mtwifi-cfg-ucode \
+            luci-app-mtwifi-cfg luci-i18n-mtwifi-cfg-zh-cn \
+            default-settings-chn default-settings luci-i18n-base-zh-cn \
+            nikki luci-app-nikki luci-i18n-nikki-zh-cn mihomo-meta \
+            firewall4 ca-bundle curl yq ip-full \
+            kmod-inet-diag kmod-nft-socket kmod-nft-tproxy kmod-tun kmod-dummy; do
+            grep -q "^${pkg}[[:space:]]" "$manifest" || {
+              echo "missing package in image manifest: $pkg" >&2
+              exit 1
+            }
+          done
+
+          ls -lh firmware
+          echo "source_commit=$(git -C openwrt rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "nikki_commit=$(git -C openwrt/feeds/nikki rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ax3000t-mtkuboot-${{ github.run_number }}
+          path: firmware/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Write release notes
+        run: |
+          cat > release-notes.md <<EOF
+          源码仓库：${SOURCE_REPO}
+          源码分支：${SOURCE_BRANCH}
+          源码提交：${{ steps.collect.outputs.source_commit }}
+          Nikki 提交：${{ steps.collect.outputs.nikki_commit }}
+          Actions 运行：${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          默认 LAN IP：192.168.31.1
+          设备布局：MTK U-Boot (immortalwrt-112m / 112MB)
+          默认主题：Argon
+          网络加速：TurboACC (MTK HNAT)
+          Wi-Fi：默认开启（2.4G SSID "Wi-Fi" WPA2-PSK / 5G SSID "ImmortalWrt" WPA3-SAE）
+          无线中继：5GHz STA 接口已预置（默认禁用，配置上游 SSID/密码后启用）
+          中继接口：WWAN (DHCP) / WWAN6 (DHCPv6，device @WWAN)，已加入 WAN 防火墙区域
+          EOF
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="ax3000t-mtkuboot-$(date +%Y%m%d-%H%M%S)-r${GITHUB_RUN_NUMBER}"
+
+          gh release list --limit 100 --json tagName,createdAt \
+            --jq '[.[] | select(.tagName | startswith("ax3000t-mtkuboot-"))] | sort_by(.createdAt) | reverse | .[2:] | .[].tagName' |
+            while read -r old; do
+              [ -n "$old" ] && gh release delete "$old" --yes --cleanup-tag
+            done
+
+          gh release create "$TAG" firmware/* \
+            --title "ImmortalWrt 25.12 AX3000T MTK U-Boot 112M ($(date +%Y-%m-%d))" \
+            --notes-file release-notes.md
