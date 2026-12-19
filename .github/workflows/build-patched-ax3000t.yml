@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: build-patched-ax3000t
@@ -72,11 +72,12 @@ jobs:
           set -euo pipefail
           mkdir -p firmware
           find openwrt/bin/targets/mediatek/filogic -maxdepth 1 -type f \
-            \( -name '*xiaomi_mi-router-ax3000t-mtkuboot*' -o -name 'sha256sums' -o -name '*.manifest' \) \
+            \( -name '*xiaomi_mi-router-ax3000t-mtkuboot*' -o -name '*.manifest' \) \
             -exec cp -v {} firmware/ \;
           compgen -G 'firmware/*xiaomi_mi-router-ax3000t-mtkuboot*factory.bin' >/dev/null
           compgen -G 'firmware/*xiaomi_mi-router-ax3000t-mtkuboot*sysupgrade.bin' >/dev/null
           compgen -G 'firmware/*.manifest' >/dev/null
+          (cd firmware && sha256sum * > sha256sums)
           ls -lh firmware
 
       - name: Upload firmware artifact
@@ -86,3 +87,16 @@ jobs:
           path: firmware/
           if-no-files-found: error
           retention-days: 14
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ax3000t-mtkuboot-112m-${{ github.run_number }}-${{ github.run_attempt }}
+        run: |
+          gh release create "$RELEASE_TAG" firmware/* \
+            --title "AX3000T MTK U-Boot 112M Firmware #${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" \
+            --target "$GITHUB_SHA" \
+            --latest \
+            --notes "Automated firmware build from commit ${GITHUB_SHA}.
+
+          Factory, sysupgrade, and initramfs images for the Xiaomi AX3000T MTK U-Boot profile. The release includes the package manifest and checksums for all attached assets."
