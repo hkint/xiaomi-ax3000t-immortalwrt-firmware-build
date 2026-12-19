@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: build-patched-ax3000t
@@ -83,10 +83,22 @@ jobs:
       - name: Upload firmware artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ax3000t-mtkuboot-112m-${{ github.run_number }}
+          name: ax3000t-mtkuboot-112m-${{ github.run_number }}-${{ github.run_attempt }}
           path: firmware/
           if-no-files-found: error
           retention-days: 14
+
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download firmware artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ax3000t-mtkuboot-112m-${{ github.run_number }}-${{ github.run_attempt }}
+          path: firmware
 
       - name: Publish GitHub release
         env:
