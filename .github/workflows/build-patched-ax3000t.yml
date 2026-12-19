@@ -1,0 +1,88 @@
+name: Build AX3000T (patched MTK Wi-Fi)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-patched-ax3000t
+  cancel-in-progress: false
+
+env:
+  SOURCE_REPO: https://github.com/chasey-dev/immortalwrt-mt798x-rebase.git
+  SOURCE_BRANCH: "25.12"
+  TZ: Asia/Shanghai
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+
+    steps:
+      - name: Checkout build configuration
+        uses: actions/checkout@v4
+
+      - name: Install build environment
+        run: |
+          sudo bash -c 'bash <(curl -fsSL https://build-scripts.immortalwrt.eu.org/init_build_environment.sh)'
+          sudo timedatectl set-timezone "$TZ"
+
+      - name: Clone patched ImmortalWrt source
+        run: git clone --depth=1 --branch "$SOURCE_BRANCH" "$SOURCE_REPO" openwrt
+
+      - name: Update and install feeds
+        working-directory: openwrt
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Configure AX3000T MTK U-Boot profile
+        run: |
+          set -euo pipefail
+          cd openwrt
+          cp defconfig/mt7981-ax3000.config .config
+          # Retain upstream MTK driver options, but remove unrelated devices and
+          # optional packages from the broad upstream multi-device profile.
+          sed -i -E '/^CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_/d; /^CONFIG_PACKAGE_/d' .config
+          cat "$GITHUB_WORKSPACE/configs/ax3000t-mtkuboot-minimal.config" >> .config
+          # Preserve the existing repository's default LAN address.
+          sed -i 's/192\.168\.1\.1/192.168.31.1/g' package/base-files/files/bin/config_generate
+          make defconfig
+
+          grep -qx 'CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_xiaomi_mi-router-ax3000t-mtkuboot=y' .config
+          grep -qx 'CONFIG_PACKAGE_kmod-mt_wifi=y' .config
+          grep -qx 'CONFIG_PACKAGE_luci-app-mtwifi-cfg=y' .config
+          extra="$(grep -E '^CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_.*=y$' .config | grep -v 'xiaomi_mi-router-ax3000t-mtkuboot' || true)"
+          [ -z "$extra" ] || { echo "Unexpected device profiles: $extra" >&2; exit 1; }
+
+      - name: Download sources
+        working-directory: openwrt
+        run: |
+          make download -j"$(nproc)"
+          find dl -type f -size -1024c -print -delete
+
+      - name: Compile firmware
+        working-directory: openwrt
+        run: make -j"$(nproc)" V=s
+
+      - name: Collect and upload firmware
+        run: |
+          set -euo pipefail
+          mkdir -p firmware
+          find openwrt/bin/targets/mediatek/filogic -maxdepth 1 -type f \
+            \( -name '*xiaomi_mi-router-ax3000t-mtkuboot*' -o -name 'sha256sums' -o -name '*.manifest' \) \
+            -exec cp -v {} firmware/ \;
+          compgen -G 'firmware/*xiaomi_mi-router-ax3000t-mtkuboot*factory.bin' >/dev/null
+          compgen -G 'firmware/*xiaomi_mi-router-ax3000t-mtkuboot*sysupgrade.bin' >/dev/null
+          compgen -G 'firmware/*.manifest' >/dev/null
+          ls -lh firmware
+
+      - name: Upload firmware artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ax3000t-mtkuboot-112m-${{ github.run_number }}
+          path: firmware/
+          if-no-files-found: error
+          retention-days: 14
