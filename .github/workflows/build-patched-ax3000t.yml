@@ -124,6 +124,8 @@ jobs:
           grep -qx 'CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_xiaomi_mi-router-ax3000t-mtkuboot=y' .config
           grep -qx 'CONFIG_PACKAGE_kmod-mt_wifi=y' .config
           grep -qx 'CONFIG_PACKAGE_luci-app-mtwifi-cfg=y' .config
+          grep -qx 'CONFIG_PACKAGE_luci-app-turboacc-mtk=y' .config
+          grep -qx 'CONFIG_KERNEL_DEBUG_INFO_BTF=y' .config
           grep -qx 'CONFIG_CCACHE=y' .config
           extra="$(grep -E '^CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_.*=y$' .config | grep -v 'xiaomi_mi-router-ax3000t-mtkuboot' || true)"
           [ -z "$extra" ] || { echo "Unexpected device profiles: $extra" >&2; exit 1; }
@@ -167,7 +169,11 @@ jobs:
           compgen -G 'firmware/*.manifest' >/dev/null
           manifest="$(ls firmware/*.manifest | head -n 1)"
           for pkg in luci luci-theme-argon luci-app-mtwifi-cfg luci-i18n-mtwifi-cfg-zh-cn \
-            mtwifi-cfg-ucode kmod-mt_wifi kmod-conninfra kmod-mediatek_hnat kmod-warp wireless-regdb; do
+            luci-app-turboacc-mtk luci-i18n-turboacc-mtk-zh-cn \
+            mtwifi-cfg-ucode kmod-mt_wifi kmod-conninfra kmod-mediatek_hnat kmod-warp wireless-regdb \
+            kmod-tcp-bbr kmod-zram zram-swap kmod-sched-bpf kmod-veth kmod-xdp-sockets-diag \
+            kmod-nft-offload kmod-nft-queue kmod-nfnetlink-queue kmod-inet-diag kmod-netlink-diag \
+            bpftool-minimal; do
             grep -q "^${pkg}[[:space:]]" "$manifest" || { echo "missing package in manifest: $pkg" >&2; exit 1; }
           done
           (cd firmware && sha256sum * > sha256sums)
