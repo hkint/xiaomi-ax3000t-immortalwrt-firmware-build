@@ -2,6 +2,17 @@ name: Build AX3000T (patched MTK Wi-Fi)
 
 on:
   workflow_dispatch:
+    inputs:
+      source_repo:
+        description: 'ImmortalWrt source repository URL'
+        type: string
+        default: 'https://github.com/chasey-dev/immortalwrt-mt798x-rebase.git'
+      source_branch:
+        description: 'ImmortalWrt source branch'
+        type: string
+        default: '25.12'
+  schedule:
+    - cron: '35 5 * * 1'
 
 permissions:
   contents: read
@@ -11,12 +22,42 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  SOURCE_REPO: https://github.com/chasey-dev/immortalwrt-mt798x-rebase.git
-  SOURCE_BRANCH: "25.12"
+  SOURCE_REPO: ${{ inputs.source_repo || 'https://github.com/chasey-dev/immortalwrt-mt798x-rebase.git' }}
+  SOURCE_BRANCH: ${{ inputs.source_branch || '25.12' }}
+  DEVICE: xiaomi_mi-router-ax3000t-mtkuboot
   TZ: Asia/Shanghai
 
 jobs:
+  check-source-updates:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    outputs:
+      should_build: ${{ steps.check.outputs.should_build }}
+    steps:
+      - name: Restore last checked source revision
+        uses: actions/cache/restore@v4
+        with:
+          path: last_checked_sha.txt
+          key: ${{ runner.os }}-last-checked-sha-${{ github.run_id }}
+          restore-keys: |
+            ${{ runner.os }}-last-checked-sha-
+
+      - name: Check for upstream changes
+        id: check
+        run: |
+          set -euo pipefail
+          LATEST_SHA=$(git ls-remote "$SOURCE_REPO" "refs/heads/$SOURCE_BRANCH" | awk 'NR == 1 { print $1 }')
+          [ -n "$LATEST_SHA" ] || { echo "failed to resolve $SOURCE_REPO branch $SOURCE_BRANCH" >&2; exit 1; }
+          LAST_SHA=$(cat last_checked_sha.txt 2>/dev/null || true)
+          if [ "$LATEST_SHA" != "$LAST_SHA" ]; then
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+          fi
+
   build:
+    needs: check-source-updates
+    if: always() && (github.event_name == 'workflow_dispatch' || needs.check-source-updates.outputs.should_build == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 360
 
@@ -24,13 +65,41 @@ jobs:
       - name: Checkout build configuration
         uses: actions/checkout@v4
 
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/powershell /usr/share/swift /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -hT /
+
       - name: Install build environment
         run: |
           sudo bash -c 'bash <(curl -fsSL https://build-scripts.immortalwrt.eu.org/init_build_environment.sh)'
           sudo timedatectl set-timezone "$TZ"
+          ccache -M 3G
 
       - name: Clone patched ImmortalWrt source
-        run: git clone --depth=1 --branch "$SOURCE_BRANCH" "$SOURCE_REPO" openwrt
+        id: source
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if git clone --depth=1 --branch "$SOURCE_BRANCH" "$SOURCE_REPO" openwrt; then
+              break
+            fi
+            rm -rf openwrt
+            [ "$attempt" = 3 ] && exit 1
+            sleep 10
+          done
+          echo "sha=$(git -C openwrt rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "short_sha=$(git -C openwrt rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore build cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            openwrt/.ccache
+            openwrt/dl
+          key: ${{ runner.os }}-ax3000t-25.12-${{ steps.source.outputs.sha }}-${{ hashFiles('configs/**', '.github/workflows/build-patched-ax3000t.yml') }}
+          restore-keys: |
+            ${{ runner.os }}-ax3000t-25.12-
 
       - name: Update and install feeds
         working-directory: openwrt
@@ -49,23 +118,42 @@ jobs:
           cat "$GITHUB_WORKSPACE/configs/ax3000t-mtkuboot-minimal.config" >> .config
           # Preserve the existing repository's default LAN address.
           sed -i 's/192\.168\.1\.1/192.168.31.1/g' package/base-files/files/bin/config_generate
+          grep -q '192\.168\.31\.1' package/base-files/files/bin/config_generate
           make defconfig
 
           grep -qx 'CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_xiaomi_mi-router-ax3000t-mtkuboot=y' .config
           grep -qx 'CONFIG_PACKAGE_kmod-mt_wifi=y' .config
           grep -qx 'CONFIG_PACKAGE_luci-app-mtwifi-cfg=y' .config
+          grep -qx 'CONFIG_CCACHE=y' .config
           extra="$(grep -E '^CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_.*=y$' .config | grep -v 'xiaomi_mi-router-ax3000t-mtkuboot' || true)"
           [ -z "$extra" ] || { echo "Unexpected device profiles: $extra" >&2; exit 1; }
 
       - name: Download sources
         working-directory: openwrt
         run: |
-          make download -j"$(nproc)"
+          make download -j"$(nproc)" || make download -j1 V=s
           find dl -type f -size -1024c -print -delete
 
       - name: Compile firmware
         working-directory: openwrt
-        run: make -j"$(nproc)" V=s
+        timeout-minutes: 240
+        run: |
+          set -euo pipefail
+          ccache -z || true
+          make -j"$(nproc)" 2>&1 | tee build.log || make -j1 V=s 2>&1 | tee -a build.log
+          CCACHE_DIR="$PWD/.ccache" ccache -s || true
+
+      - name: Upload build logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs-${{ github.run_number }}-${{ github.run_attempt }}
+          path: |
+            openwrt/build.log
+            openwrt/logs/
+            openwrt/*.log
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Collect and upload firmware
         run: |
@@ -77,16 +165,53 @@ jobs:
           compgen -G 'firmware/*xiaomi_mi-router-ax3000t-mtkuboot*factory.bin' >/dev/null
           compgen -G 'firmware/*xiaomi_mi-router-ax3000t-mtkuboot*sysupgrade.bin' >/dev/null
           compgen -G 'firmware/*.manifest' >/dev/null
+          manifest="$(ls firmware/*.manifest | head -n 1)"
+          for pkg in luci luci-theme-argon luci-app-mtwifi-cfg luci-i18n-mtwifi-cfg-zh-cn \
+            mtwifi-cfg-ucode kmod-mt_wifi kmod-conninfra kmod-mediatek_hnat kmod-warp wireless-regdb; do
+            grep -q "^${pkg}[[:space:]]" "$manifest" || { echo "missing package in manifest: $pkg" >&2; exit 1; }
+          done
           (cd firmware && sha256sum * > sha256sums)
           ls -lh firmware
+
+          SHORT_SHA="${{ steps.source.outputs.short_sha }}"
+          {
+            echo "## ImmortalWrt 25.12 AX3000T (MTK U-Boot 112M)"
+            echo
+            echo "- Device: xiaomi_mi-router-ax3000t-mtkuboot (MTK U-Boot layout, 112 MiB)"
+            echo "- Source: ${SOURCE_REPO} (${SOURCE_BRANCH} @ ${SHORT_SHA})"
+            echo "- Built: $(date +'%Y-%m-%d %H:%M %Z')"
+            echo "- Default LAN IP: 192.168.31.1"
+            echo
+            echo "### Files"
+            echo "- factory.bin: first install via U-Boot / recovery"
+            echo "- sysupgrade.bin: upgrade from existing ImmortalWrt"
+            echo "- manifest: installed package list"
+            echo "- sha256sums: checksums"
+            echo
+            echo '```'
+            cat firmware/sha256sums
+            echo '```'
+          } > release-notes.md
 
       - name: Upload firmware artifact
         uses: actions/upload-artifact@v4
         with:
           name: ax3000t-mtkuboot-112m-${{ github.run_number }}-${{ github.run_attempt }}
-          path: firmware/
+          path: |
+            firmware/
+            release-notes.md
           if-no-files-found: error
           retention-days: 14
+
+      - name: Record built source revision
+        run: echo "${{ steps.source.outputs.sha }}" > last_checked_sha.txt
+
+      - name: Save source revision cache
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: last_checked_sha.txt
+          key: ${{ runner.os }}-last-checked-sha-${{ github.run_id }}
 
   release:
     needs: build
@@ -98,17 +223,19 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: ax3000t-mtkuboot-112m-${{ github.run_number }}-${{ github.run_attempt }}
-          path: firmware
+          path: .
 
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ax3000t-mtkuboot-112m-${{ github.run_number }}-${{ github.run_attempt }}
         run: |
-          gh release create "$RELEASE_TAG" firmware/* \
-            --title "AX3000T MTK U-Boot 112M Firmware #${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" \
+          set -euo pipefail
+          TAG="ax3000t-mtkuboot-112m"
+          TITLE="AX3000T MTK U-Boot 112M Firmware $(date +'%Y-%m-%d')"
+          gh release delete "$TAG" --yes --cleanup-tag >/dev/null 2>&1 || true
+          gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/tags/${TAG}" >/dev/null 2>&1 || true
+          gh release create "$TAG" firmware/* \
+            --title "$TITLE" \
             --target "$GITHUB_SHA" \
             --latest \
-            --notes "Automated firmware build from commit ${GITHUB_SHA}.
-
-          Factory, sysupgrade, and initramfs images for the Xiaomi AX3000T MTK U-Boot profile. The release includes the package manifest and checksums for all attached assets."
+            --notes-file release-notes.md

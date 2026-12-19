@@ -1,0 +1,99 @@
+name: Clean old releases and tags
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_cleanup:
+        description: 'Confirm deletion of old workflow runs, releases, and orphan tags'
+        type: boolean
+        required: true
+        default: false
+      retain_runs:
+        description: 'Number of most recent runs to keep per workflow'
+        type: string
+        default: '1'
+      retain_releases:
+        description: 'Number of most recent releases to keep'
+        type: string
+        default: '1'
+
+permissions:
+  actions: write
+  contents: write
+
+jobs:
+  cleanup:
+    if: inputs.confirm_cleanup == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Validate retention inputs
+        env:
+          INPUT_RETAIN_RUNS: ${{ inputs.retain_runs }}
+          INPUT_RETAIN_RELEASES: ${{ inputs.retain_releases }}
+        run: |
+          set -euo pipefail
+          RETAIN_RUNS="$INPUT_RETAIN_RUNS"
+          RETAIN_RELEASES="$INPUT_RETAIN_RELEASES"
+          [[ "$RETAIN_RUNS" =~ ^[0-9]+$ ]] || RETAIN_RUNS=1
+          [[ "$RETAIN_RELEASES" =~ ^[0-9]+$ ]] || RETAIN_RELEASES=1
+          echo "RETAIN_RUNS=$RETAIN_RUNS" >> "$GITHUB_ENV"
+          echo "RETAIN_RELEASES=$RETAIN_RELEASES" >> "$GITHUB_ENV"
+          echo "Retaining $RETAIN_RUNS run(s) per workflow and $RETAIN_RELEASES release(s)."
+
+      - name: Delete old workflow runs
+        run: |
+          set -euo pipefail
+          for wf_id in $(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows" --jq '.workflows[].id'); do
+            gh run list --workflow "$wf_id" --limit 1000 --json databaseId,createdAt \
+              | jq -r --argjson r "$RETAIN_RUNS" 'sort_by(.createdAt) | reverse | .[$r:] | .[].databaseId' \
+              | while read -r run_id; do
+                  [ -n "$run_id" ] || continue
+                  echo "Deleting run $run_id (workflow $wf_id)"
+                  gh api -X DELETE "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}" || true
+                done
+          done
+
+      - name: Delete old releases
+        run: |
+          set -euo pipefail
+          gh release list --limit 1000 --json tagName,createdAt \
+            | jq -r --argjson r "$RETAIN_RELEASES" 'sort_by(.createdAt) | reverse | .[$r:] | .[].tagName' \
+            | while read -r tag; do
+                [ -n "$tag" ] || continue
+                echo "Deleting release $tag"
+                gh release delete "$tag" --cleanup-tag --yes || true
+              done
+
+      - name: Delete orphan tags
+        run: |
+          set -euo pipefail
+          gh release list --limit 1000 --json tagName --jq '.[].tagName' | sort > /tmp/release_tags.txt
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/tags" --jq '.[].name' \
+            | grep -E '^ax3000t-mtkuboot' | grep -vxF -f /tmp/release_tags.txt > /tmp/orphan_tags.txt || true
+          while read -r tag; do
+            [ -n "$tag" ] || continue
+            echo "Deleting orphan tag $tag"
+            for try in 1 2 3 4; do
+              if gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/tags/${tag}" 2>/tmp/tag_err.txt; then
+                break
+              fi
+              if grep -qE 'Not Found|422|Reference does not exist' /tmp/tag_err.txt; then
+                echo "Tag $tag already deleted"
+                break
+              fi
+              if [ "$try" = 4 ]; then
+                cat /tmp/tag_err.txt >&2
+                exit 1
+              fi
+              sleep $((try * 4))
+            done
+          done < /tmp/orphan_tags.txt
+
+      - name: Show remaining releases and tags
+        run: |
+          set -euo pipefail
+          gh release list --limit 10 --json tagName,createdAt
+          gh api "repos/${GITHUB_REPOSITORY}/tags" --jq '.[].name' | head -10
