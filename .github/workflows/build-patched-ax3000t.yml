@@ -245,6 +245,5 @@ jobs:
           gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/tags/${TAG}" >/dev/null 2>&1 || true
           gh release create "$TAG" firmware/* \
             --title "$TITLE" \
-            --target "$GITHUB_SHA" \
             --latest \
             --notes-file release-notes.md
