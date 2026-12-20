@@ -24,7 +24,7 @@ permissions:
 jobs:
   cleanup:
     if: inputs.confirm_cleanup == true
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
       GH_TOKEN: ${{ github.token }}

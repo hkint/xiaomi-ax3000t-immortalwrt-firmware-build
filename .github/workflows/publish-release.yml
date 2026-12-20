@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   publish:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       GH_REPO: ${{ github.repository }}
@@ -44,7 +44,7 @@ jobs:
           echo "Resolved run ${RUN_ID}: artifact ax3000t-mtkuboot-112m-${RUN_NUMBER}-${RUN_ATTEMPT} (${HEAD_SHA})"
 
       - name: Download firmware artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: ${{ steps.resolve.outputs.artifact }}
           run-id: ${{ steps.resolve.outputs.run_id }}

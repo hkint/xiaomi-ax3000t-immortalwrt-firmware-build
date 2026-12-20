@@ -30,12 +30,12 @@ env:
 jobs:
   check-source-updates:
     if: github.event_name == 'schedule'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     outputs:
       should_build: ${{ steps.check.outputs.should_build }}
     steps:
       - name: Restore last checked source revision
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: last_checked_sha.txt
           key: ${{ runner.os }}-last-checked-sha-${{ github.run_id }}
@@ -58,12 +58,13 @@ jobs:
   build:
     needs: check-source-updates
     if: always() && (github.event_name == 'workflow_dispatch' || needs.check-source-updates.outputs.should_build == 'true')
+    # The upstream ImmortalWrt dependency installer currently supports Ubuntu 24.04 (noble), not 26.04.
     runs-on: ubuntu-24.04
     timeout-minutes: 360
 
     steps:
       - name: Checkout build configuration
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Free disk space
         run: |
@@ -72,7 +73,7 @@ jobs:
 
       - name: Install build environment
         run: |
-          sudo bash -c 'bash <(curl -fsSL https://build-scripts.immortalwrt.eu.org/init_build_environment.sh)'
+          sudo bash -c 'bash <(curl -fsSL https://build-scripts.immortalwrt.org/init_build_environment.sh)'
           sudo timedatectl set-timezone "$TZ"
           ccache -M 3G
 
@@ -92,7 +93,7 @@ jobs:
           echo "short_sha=$(git -C openwrt rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Restore build cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             openwrt/.ccache
@@ -154,7 +155,7 @@ jobs:
 
       - name: Upload build logs
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: build-logs-${{ github.run_number }}-${{ github.run_attempt }}
           path: |
@@ -207,7 +208,7 @@ jobs:
           } > release-notes.md
 
       - name: Upload firmware artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ax3000t-mtkuboot-112m-${{ github.run_number }}-${{ github.run_attempt }}
           path: |
@@ -220,7 +221,7 @@ jobs:
         run: echo "${{ steps.source.outputs.sha }}" > last_checked_sha.txt
 
       - name: Save source revision cache
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         continue-on-error: true
         with:
           path: last_checked_sha.txt
@@ -229,14 +230,14 @@ jobs:
   release:
     needs: build
     if: always() && needs.build.result == 'success'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     permissions:
       contents: write
     env:
       GH_REPO: ${{ github.repository }}
     steps:
       - name: Download firmware artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: ax3000t-mtkuboot-112m-${{ github.run_number }}-${{ github.run_attempt }}
           path: .
