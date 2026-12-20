@@ -4,15 +4,15 @@ on:
   workflow_dispatch:
     inputs:
       source_repo:
-        description: 'ImmortalWrt source repository URL'
+        description: "ImmortalWrt source repository URL"
         type: string
-        default: 'https://github.com/chasey-dev/immortalwrt-mt798x-rebase.git'
+        default: "https://github.com/chasey-dev/immortalwrt-mt798x-rebase.git"
       source_branch:
-        description: 'ImmortalWrt source branch'
+        description: "ImmortalWrt source branch"
         type: string
-        default: '25.12'
+        default: "25.12"
   schedule:
-    - cron: '35 5 * * 1'
+    - cron: "55 5 * * 5"
 
 permissions:
   contents: read
