@@ -20,6 +20,8 @@ jobs:
   publish:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      GH_REPO: ${{ github.repository }}
     steps:
       - name: Resolve build run and artifact
         id: resolve
