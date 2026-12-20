@@ -1,0 +1,67 @@
+name: Publish AX3000T release from existing artifact
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'Build workflow run ID containing the firmware artifact (empty = latest successful run)'
+        type: string
+        default: ''
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: publish-ax3000t-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Resolve build run and artifact
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_RUN_ID: ${{ inputs.run_id }}
+        run: |
+          set -euo pipefail
+          RUN_ID="$INPUT_RUN_ID"
+          if [ -z "$RUN_ID" ]; then
+            RUN_ID="$(gh run list --workflow build-patched-ax3000t.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId')"
+          fi
+          [ -n "$RUN_ID" ] || { echo "no successful build run found" >&2; exit 1; }
+          info="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}")"
+          RUN_NUMBER="$(jq -r '.run_number' <<<"$info")"
+          RUN_ATTEMPT="$(jq -r '.run_attempt' <<<"$info")"
+          HEAD_SHA="$(jq -r '.head_sha' <<<"$info")"
+          echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
+          echo "artifact=ax3000t-mtkuboot-112m-${RUN_NUMBER}-${RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+          echo "head_sha=$HEAD_SHA" >> "$GITHUB_OUTPUT"
+          echo "Resolved run ${RUN_ID}: artifact ax3000t-mtkuboot-112m-${RUN_NUMBER}-${RUN_ATTEMPT} (${HEAD_SHA})"
+
+      - name: Download firmware artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ steps.resolve.outputs.artifact }}
+          run-id: ${{ steps.resolve.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: .
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ steps.resolve.outputs.head_sha }}
+        run: |
+          set -euo pipefail
+          TAG="ax3000t-mtkuboot-112m"
+          TITLE="AX3000T MTK U-Boot 112M Firmware $(date +'%Y-%m-%d')"
+          gh release delete "$TAG" --yes --cleanup-tag >/dev/null 2>&1 || true
+          gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/tags/${TAG}" >/dev/null 2>&1 || true
+          gh release create "$TAG" firmware/* \
+            --title "$TITLE" \
+            --target "$HEAD_SHA" \
+            --latest \
+            --notes-file release-notes.md
