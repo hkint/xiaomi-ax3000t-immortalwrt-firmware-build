@@ -104,6 +104,9 @@ jobs:
       - name: Update and install feeds
         working-directory: openwrt
         run: |
+          if ! grep -q '^src-git nikki ' feeds.conf.default; then
+            echo 'src-git nikki https://github.com/nikkinikki-org/OpenWrt-nikki.git;main' >> feeds.conf.default
+          fi
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
@@ -125,6 +128,10 @@ jobs:
           grep -qx 'CONFIG_PACKAGE_kmod-mt_wifi=y' .config
           grep -qx 'CONFIG_PACKAGE_luci-app-mtwifi-cfg=y' .config
           grep -qx 'CONFIG_PACKAGE_luci-app-turboacc-mtk=y' .config
+          grep -qx 'CONFIG_PACKAGE_mihomo-meta=y' .config
+          grep -qx 'CONFIG_PACKAGE_nikki=y' .config
+          grep -qx 'CONFIG_PACKAGE_luci-app-nikki=y' .config
+          grep -qx 'CONFIG_PACKAGE_luci-i18n-nikki-zh-cn=y' .config
           grep -qx 'CONFIG_KERNEL_DEBUG_INFO_BTF=y' .config
           grep -qx 'CONFIG_CCACHE=y' .config
           extra="$(grep -E '^CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_.*=y$' .config | grep -v 'xiaomi_mi-router-ax3000t-mtkuboot' || true)"
@@ -173,7 +180,7 @@ jobs:
             mtwifi-cfg-ucode kmod-mt_wifi kmod-conninfra kmod-mediatek_hnat kmod-warp wireless-regdb \
             kmod-tcp-bbr kmod-zram zram-swap kmod-sched-bpf kmod-sched-core kmod-veth kmod-xdp-sockets-diag \
             kmod-nft-offload kmod-nft-queue kmod-nfnetlink-queue kmod-inet-diag kmod-netlink-diag \
-            bpftool-minimal; do
+            bpftool-minimal nikki luci-app-nikki luci-i18n-nikki-zh-cn mihomo-meta; do
             grep -q "^${pkg}[[:space:]]" "$manifest" || { echo "missing package in manifest: $pkg" >&2; exit 1; }
           done
           (cd firmware && sha256sum * > sha256sums)
