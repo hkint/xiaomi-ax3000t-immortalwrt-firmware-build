@@ -163,12 +163,9 @@ jobs:
           compgen -G 'firmware/*xiaomi_mi-router-ax3000t-mtkuboot*sysupgrade.bin' >/dev/null
           compgen -G 'firmware/*.manifest' >/dev/null
           manifest="$(ls firmware/*.manifest | head -n 1)"
-          for pkg in luci luci-theme-argon luci-app-mtwifi-cfg luci-i18n-mtwifi-cfg-zh-cn \
-            mtwifi-cfg-ucode kmod-mt_wifi kmod-conninfra kmod-mediatek_hnat kmod-warp wireless-regdb \
-            kmod-tcp-bbr kmod-zram zram-swap kmod-sched-bpf kmod-sched-core kmod-veth kmod-xdp-sockets-diag \
-            kmod-nft-offload kmod-nft-queue kmod-nfnetlink-queue kmod-inet-diag kmod-netlink-diag; do
+          while IFS= read -r pkg; do
             grep -q "^${pkg}[[:space:]]" "$manifest" || { echo "missing package in manifest: $pkg" >&2; exit 1; }
-          done
+          done < <(sed -n 's/^CONFIG_PACKAGE_\(.*\)=y$/\1/p' configs/ax3000t-mtkuboot-minimal.config)
           (cd firmware && sha256sum * > sha256sums)
           ls -lh firmware
 
