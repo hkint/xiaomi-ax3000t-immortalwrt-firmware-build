@@ -105,9 +105,6 @@ jobs:
       - name: Update and install feeds
         working-directory: openwrt
         run: |
-          if ! grep -q '^src-git nikki ' feeds.conf.default; then
-            echo 'src-git nikki https://github.com/nikkinikki-org/OpenWrt-nikki.git;main' >> feeds.conf.default
-          fi
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
@@ -115,24 +112,12 @@ jobs:
         run: |
           set -euo pipefail
           cd openwrt
-          cp defconfig/mt7981-ax3000.config .config
-          # Retain upstream MTK driver options, but remove unrelated devices and
-          # optional packages from the broad upstream multi-device profile.
-          sed -i -E '/^CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_/d; /^CONFIG_PACKAGE_/d' .config
-          cat "$GITHUB_WORKSPACE/configs/ax3000t-mtkuboot-minimal.config" >> .config
-          # Preserve the existing repository's default LAN address.
-          sed -i 's/192\.168\.1\.1/192.168.31.1/g' package/base-files/files/bin/config_generate
-          grep -q '192\.168\.31\.1' package/base-files/files/bin/config_generate
+          ../scripts/prepare-build.sh "$PWD" "$GITHUB_WORKSPACE/configs/ax3000t-mtkuboot-minimal.config"
           make defconfig
 
           grep -qx 'CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_xiaomi_mi-router-ax3000t-mtkuboot=y' .config
           grep -qx 'CONFIG_PACKAGE_kmod-mt_wifi=y' .config
           grep -qx 'CONFIG_PACKAGE_luci-app-mtwifi-cfg=y' .config
-          grep -qx 'CONFIG_PACKAGE_luci-app-turboacc-mtk=y' .config
-          grep -qx 'CONFIG_PACKAGE_mihomo-meta=y' .config
-          grep -qx 'CONFIG_PACKAGE_nikki=y' .config
-          grep -qx 'CONFIG_PACKAGE_luci-app-nikki=y' .config
-          grep -qx 'CONFIG_PACKAGE_luci-i18n-nikki-zh-cn=y' .config
           grep -qx 'CONFIG_KERNEL_DEBUG_INFO_BTF=y' .config
           grep -qx 'CONFIG_CCACHE=y' .config
           extra="$(grep -E '^CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_.*=y$' .config | grep -v 'xiaomi_mi-router-ax3000t-mtkuboot' || true)"
@@ -177,12 +162,10 @@ jobs:
           compgen -G 'firmware/*.manifest' >/dev/null
           manifest="$(ls firmware/*.manifest | head -n 1)"
           for pkg in luci luci-theme-argon luci-app-mtwifi-cfg luci-i18n-mtwifi-cfg-zh-cn \
-            luci-app-turboacc-mtk luci-i18n-turboacc-mtk-zh-cn \
-            luci-app-tailscale-community luci-i18n-tailscale-community-zh-cn \
             mtwifi-cfg-ucode kmod-mt_wifi kmod-conninfra kmod-mediatek_hnat kmod-warp wireless-regdb \
             kmod-tcp-bbr kmod-zram zram-swap kmod-sched-bpf kmod-sched-core kmod-veth kmod-xdp-sockets-diag \
             kmod-nft-offload kmod-nft-queue kmod-nfnetlink-queue kmod-inet-diag kmod-netlink-diag \
-            bpftool-minimal nikki luci-app-nikki luci-i18n-nikki-zh-cn mihomo-meta; do
+            bpftool-minimal; do
             grep -q "^${pkg}[[:space:]]" "$manifest" || { echo "missing package in manifest: $pkg" >&2; exit 1; }
           done
           (cd firmware && sha256sum * > sha256sums)
@@ -190,9 +173,9 @@ jobs:
 
           SHORT_SHA="${{ steps.source.outputs.short_sha }}"
           {
-            echo "## ImmortalWrt 25.12 AX3000T (MTK U-Boot 112M)"
+            echo "## ImmortalWrt 25.12 AX3000T (MTK U-Boot)"
             echo
-            echo "- Device: xiaomi_mi-router-ax3000t-mtkuboot (MTK U-Boot layout, 112 MiB)"
+            echo "- Device: xiaomi_mi-router-ax3000t-mtkuboot (MTK U-Boot layout)"
             echo "- Source: ${SOURCE_REPO} (${SOURCE_BRANCH} @ ${SHORT_SHA})"
             echo "- Built: $(date +'%Y-%m-%d %H:%M %Z')"
             echo "- Default LAN IP: 192.168.31.1"
@@ -211,7 +194,7 @@ jobs:
       - name: Upload firmware artifact
         uses: actions/upload-artifact@v7
         with:
-          name: ax3000t-mtkuboot-112m-${{ github.run_number }}-${{ github.run_attempt }}
+          name: ax3000t-mtkuboot-${{ github.run_number }}-${{ github.run_attempt }}
           path: |
             firmware/
             release-notes.md
@@ -240,7 +223,7 @@ jobs:
       - name: Download firmware artifact
         uses: actions/download-artifact@v8
         with:
-          name: ax3000t-mtkuboot-112m-${{ github.run_number }}-${{ github.run_attempt }}
+          name: ax3000t-mtkuboot-${{ github.run_number }}-${{ github.run_attempt }}
           path: .
 
       - name: Publish GitHub release
@@ -248,8 +231,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          TAG="ax3000t-mtkuboot-112m"
-          TITLE="AX3000T MTK U-Boot 112M Firmware $(date +'%Y-%m-%d')"
+          TAG="ax3000t-mtkuboot"
+          TITLE="AX3000T MTK U-Boot Firmware $(date +'%Y-%m-%d')"
           gh release delete "$TAG" --yes --cleanup-tag >/dev/null 2>&1 || true
           gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/tags/${TAG}" >/dev/null 2>&1 || true
           gh release create "$TAG" firmware/* \
