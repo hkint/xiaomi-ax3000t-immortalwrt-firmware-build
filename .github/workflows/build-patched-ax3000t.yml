@@ -120,6 +120,8 @@ jobs:
           grep -qx 'CONFIG_PACKAGE_luci-app-mtwifi-cfg=y' .config
           grep -qx 'CONFIG_KERNEL_DEBUG_INFO_BTF=y' .config
           grep -qx 'CONFIG_CCACHE=y' .config
+          unwanted="$(grep -Ei '^CONFIG_PACKAGE_[^=]*(turboacc|eqos|upnp|miniupnp)[^=]*=y$' .config || true)"
+          [ -z "$unwanted" ] || { echo "Unexpected packages enabled: $unwanted" >&2; exit 1; }
           extra="$(grep -E '^CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_.*=y$' .config | grep -v 'xiaomi_mi-router-ax3000t-mtkuboot' || true)"
           [ -z "$extra" ] || { echo "Unexpected device profiles: $extra" >&2; exit 1; }
 

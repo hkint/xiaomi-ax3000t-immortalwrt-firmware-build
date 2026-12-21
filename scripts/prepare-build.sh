@@ -41,5 +41,6 @@ cp "$DEFAULTS_SOURCE" "$DEFAULTS_TARGET"
 chmod 0755 "$DEFAULTS_TARGET"
 
 # 清除上游多设备选择，只保留 AX3000T MTK U-Boot 设备。
-awk '!/^#? ?CONFIG_TARGET_DEVICE_/' defconfig/mt7981-ax3000.config > .config
+awk '!/^#? ?CONFIG_TARGET_DEVICE_/ && !/^CONFIG_PACKAGE_/' \
+  defconfig/mt7981-ax3000.config > .config
 cat "$FRAGMENT" >> .config
