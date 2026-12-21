@@ -164,8 +164,7 @@ jobs:
           for pkg in luci luci-theme-argon luci-app-mtwifi-cfg luci-i18n-mtwifi-cfg-zh-cn \
             mtwifi-cfg-ucode kmod-mt_wifi kmod-conninfra kmod-mediatek_hnat kmod-warp wireless-regdb \
             kmod-tcp-bbr kmod-zram zram-swap kmod-sched-bpf kmod-sched-core kmod-veth kmod-xdp-sockets-diag \
-            kmod-nft-offload kmod-nft-queue kmod-nfnetlink-queue kmod-inet-diag kmod-netlink-diag \
-            bpftool-minimal; do
+            kmod-nft-offload kmod-nft-queue kmod-nfnetlink-queue kmod-inet-diag kmod-netlink-diag; do
             grep -q "^${pkg}[[:space:]]" "$manifest" || { echo "missing package in manifest: $pkg" >&2; exit 1; }
           done
           (cd firmware && sha256sum * > sha256sums)

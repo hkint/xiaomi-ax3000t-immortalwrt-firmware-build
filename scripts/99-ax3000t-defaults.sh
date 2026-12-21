@@ -11,6 +11,9 @@ AP5_PASSWORD='qwerasdf'
 STA5_SSID='ok'
 STA5_PASSWORD='66666666'
 
+# Set the router's default system hostname.
+uci set system.@system[0].hostname='Mi'
+
 # LAN: IPv4 DHCP server and IPv6 RA/SLAAC delegation.
 uci set network.lan=interface
 uci set network.lan.proto='static'
@@ -101,6 +104,7 @@ for section in $(uci -q show firewall | sed -n 's/^firewall\.\([^.=]*\)=zone$/\1
     break
 done
 
+uci commit system
 uci commit network
 uci commit dhcp
 uci commit wireless
