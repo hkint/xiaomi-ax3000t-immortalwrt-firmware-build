@@ -100,9 +100,10 @@ jobs:
           path: |
             openwrt/.ccache
             openwrt/dl
-          key: ${{ runner.os }}-ax3000t-25.12-${{ steps.source.outputs.sha }}-${{ hashFiles('configs/**', 'scripts/**', 'feeds.conf', '.github/workflows/build-patched-ax3000t.yml') }}
+          # v2 drops caches corrupted by the old `find dl -size -1024c -delete` cleanup.
+          key: ${{ runner.os }}-ax3000t-25.12-v2-${{ steps.source.outputs.sha }}-${{ hashFiles('configs/**', 'scripts/**', 'feeds.conf', '.github/workflows/build-patched-ax3000t.yml') }}
           restore-keys: |
-            ${{ runner.os }}-ax3000t-25.12-
+            ${{ runner.os }}-ax3000t-25.12-v2-
 
       - name: Configure ccache
         run: |
@@ -152,7 +153,7 @@ jobs:
               echo "Removing HTML error download: $file"
               rm -f "$file"
             fi
-          done < <(find dl -type f -size -1024c -print0 2>/dev/null)
+          done < <(find dl -path dl/go-mod-cache -prune -o -type f -size -1024c -print0 2>/dev/null)
 
       - name: Compile firmware
         working-directory: openwrt
