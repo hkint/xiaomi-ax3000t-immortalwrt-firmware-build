@@ -2,6 +2,11 @@
 # AX3000T first-boot defaults, installed under /etc/uci-defaults.
 set -eu
 
+# Preserve settings already applied on a previous install/sysupgrade.
+if [ "$(uci -q get system.@system[0].ax3000t_defaults 2>/dev/null || true)" = "1" ]; then
+    exit 0
+fi
+
 LAN_IP='192.168.31.1'
 LAN_PREFIX='24'
 AP2_SSID='Wi-Fi'
@@ -80,6 +85,9 @@ done
 # Set 7dollar as default LuCI theme
 uci set luci.main.mediaurlbase='/luci-static/7dollar'
 uci commit luci
+
+# Mark defaults as applied so sysupgrade does not overwrite user settings.
+uci set system.@system[0].ax3000t_defaults='1'
 
 # Commit the defaults before OpenWrt removes this first-boot script.
 uci commit system

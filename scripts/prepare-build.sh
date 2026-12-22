@@ -5,6 +5,8 @@ set -euo pipefail
 SRC="${1:?usage: prepare-build.sh <openwrt-src> <config-fragment>}"
 FRAGMENT="${2:?usage: prepare-build.sh <openwrt-src> <config-fragment>}"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+SRC="$(cd -- "$SRC" && pwd)"
+FRAGMENT="$(cd -- "$(dirname -- "$FRAGMENT")" && pwd)/$(basename -- "$FRAGMENT")"
 cd "$SRC"
 
 # 校验构建所需文件，避免在中途失败后留下不完整配置。
@@ -29,7 +31,7 @@ cat > package/base-files/files/etc/sysctl.d/10-bbr.conf <<'EOF'
 net.ipv4.tcp_congestion_control=bbr
 EOF
 
-# 安装独立首启脚本，集中维护 Wi-Fi AP、无线中继和 LAN/IPv6 配置。
+# 安装独立首启脚本，集中维护 Wi-Fi AP 与 LAN/IPv6 配置。
 DEFAULTS_SOURCE="$SCRIPT_DIR/99-ax3000t-defaults.sh"
 DEFAULTS_TARGET="package/base-files/files/etc/uci-defaults/99-ax3000t-defaults"
 [ -f "$DEFAULTS_SOURCE" ] || {

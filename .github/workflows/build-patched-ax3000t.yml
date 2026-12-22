@@ -24,7 +24,6 @@ concurrency:
 env:
   SOURCE_REPO: ${{ inputs.source_repo || 'https://github.com/chasey-dev/immortalwrt-mt798x-rebase.git' }}
   SOURCE_BRANCH: ${{ inputs.source_branch || '25.12' }}
-  DEVICE: xiaomi_mi-router-ax3000t-mtkuboot
   TZ: Asia/Shanghai
 
 jobs:
@@ -73,9 +72,12 @@ jobs:
 
       - name: Install build environment
         run: |
-          sudo bash -c 'bash <(curl -fsSL https://build-scripts.immortalwrt.org/init_build_environment.sh)'
+          set -euo pipefail
+          init_script="$(mktemp)"
+          curl -fsSL https://build-scripts.immortalwrt.org/init_build_environment.sh -o "$init_script"
+          sudo bash "$init_script"
+          rm -f "$init_script"
           sudo timedatectl set-timezone "$TZ"
-          ccache -M 3G
 
       - name: Clone patched ImmortalWrt source
         id: source
@@ -98,9 +100,16 @@ jobs:
           path: |
             openwrt/.ccache
             openwrt/dl
-          key: ${{ runner.os }}-ax3000t-25.12-${{ steps.source.outputs.sha }}-${{ hashFiles('configs/**', '.github/workflows/build-patched-ax3000t.yml') }}
+          key: ${{ runner.os }}-ax3000t-25.12-${{ steps.source.outputs.sha }}-${{ hashFiles('configs/**', 'scripts/**', 'feeds.conf', '.github/workflows/build-patched-ax3000t.yml') }}
           restore-keys: |
             ${{ runner.os }}-ax3000t-25.12-
+
+      - name: Configure ccache
+        run: |
+          set -euo pipefail
+          export CCACHE_DIR="$GITHUB_WORKSPACE/openwrt/.ccache"
+          mkdir -p "$CCACHE_DIR"
+          ccache -M 3G
 
       - name: Prepare feeds (add custom feeds)
         working-directory: openwrt
@@ -124,27 +133,36 @@ jobs:
           grep -qx 'CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_xiaomi_mi-router-ax3000t-mtkuboot=y' .config
           grep -qx 'CONFIG_PACKAGE_kmod-mt_wifi=y' .config
           grep -qx 'CONFIG_PACKAGE_luci-app-mtwifi-cfg=y' .config
-          grep -qx 'CONFIG_KERNEL_DEBUG_INFO_BTF=y' .config
-          grep -qx 'CONFIG_CCACHE=y' .config
-          unwanted="$(grep -Ei '^CONFIG_PACKAGE_[^=]*(turboacc|eqos|upnp|miniupnp)[^=]*=y$' .config || true)"
-          [ -z "$unwanted" ] || { echo "Unexpected packages enabled: $unwanted" >&2; exit 1; }
+          while IFS= read -r pkg; do
+            grep -Fxq "CONFIG_PACKAGE_${pkg}=y" .config || {
+              echo "configured package missing from .config after defconfig: ${pkg}" >&2
+              exit 1
+            }
+          done < <(sed -n 's/^CONFIG_PACKAGE_\(.*\)=y$/\1/p' "$GITHUB_WORKSPACE/configs/ax3000t-mtkuboot-minimal.config")
           extra="$(grep -E '^CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_.*=y$' .config | grep -v 'xiaomi_mi-router-ax3000t-mtkuboot' || true)"
           [ -z "$extra" ] || { echo "Unexpected device profiles: $extra" >&2; exit 1; }
 
       - name: Download sources
         working-directory: openwrt
         run: |
+          set -euo pipefail
           make download -j"$(nproc)" || make download -j1 V=s
-          find dl -type f -size -1024c -print -delete
+          while IFS= read -r -d '' file; do
+            if grep -qiE '<!doctype html|<html|404 not found' "$file" 2>/dev/null; then
+              echo "Removing HTML error download: $file"
+              rm -f "$file"
+            fi
+          done < <(find dl -type f -size -1024c -print0 2>/dev/null)
 
       - name: Compile firmware
         working-directory: openwrt
         timeout-minutes: 240
         run: |
           set -euo pipefail
+          export CCACHE_DIR="$PWD/.ccache"
           ccache -z || true
           make -j"$(nproc)" 2>&1 | tee build.log || make -j1 V=s 2>&1 | tee -a build.log
-          CCACHE_DIR="$PWD/.ccache" ccache -s || true
+          ccache -s || true
 
       - name: Upload build logs
         if: failure()

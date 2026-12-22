@@ -35,10 +35,12 @@ jobs:
           INPUT_RETAIN_RELEASES: ${{ inputs.retain_releases }}
         run: |
           set -euo pipefail
-          RETAIN_RUNS="$INPUT_RETAIN_RUNS"
-          RETAIN_RELEASES="$INPUT_RETAIN_RELEASES"
+          RETAIN_RUNS="${INPUT_RETAIN_RUNS:-1}"
+          RETAIN_RELEASES="${INPUT_RETAIN_RELEASES:-1}"
           [[ "$RETAIN_RUNS" =~ ^[0-9]+$ ]] || RETAIN_RUNS=1
           [[ "$RETAIN_RELEASES" =~ ^[0-9]+$ ]] || RETAIN_RELEASES=1
+          RETAIN_RUNS=$((10#$RETAIN_RUNS))
+          RETAIN_RELEASES=$((10#$RETAIN_RELEASES))
           echo "RETAIN_RUNS=$RETAIN_RUNS" >> "$GITHUB_ENV"
           echo "RETAIN_RELEASES=$RETAIN_RELEASES" >> "$GITHUB_ENV"
           echo "Retaining $RETAIN_RUNS run(s) per workflow and $RETAIN_RELEASES release(s)."
@@ -46,11 +48,19 @@ jobs:
       - name: Delete old workflow runs
         run: |
           set -euo pipefail
+          ARTIFACT_RUNS_FILE="$(mktemp)"
+          trap 'rm -f "$ARTIFACT_RUNS_FILE"' EXIT
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/artifacts?per_page=100" \
+            --jq '.artifacts[] | select(.expired | not) | .workflow_run.id' | sort -u > "$ARTIFACT_RUNS_FILE" || true
           for wf_id in $(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows" --jq '.workflows[].id'); do
             gh run list --workflow "$wf_id" --limit 1000 --json databaseId,createdAt \
               | jq -r --argjson r "$RETAIN_RUNS" 'sort_by(.createdAt) | reverse | .[$r:] | .[].databaseId' \
               | while read -r run_id; do
                   [ -n "$run_id" ] || continue
+                  if [ -s "$ARTIFACT_RUNS_FILE" ] && grep -qxF "$run_id" "$ARTIFACT_RUNS_FILE"; then
+                    echo "Keeping run $run_id (workflow $wf_id): has non-expired artifact"
+                    continue
+                  fi
                   echo "Deleting run $run_id (workflow $wf_id)"
                   gh api -X DELETE "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}" || true
                 done
@@ -96,4 +106,4 @@ jobs:
         run: |
           set -euo pipefail
           gh release list --limit 10 --json tagName,createdAt
-          gh api "repos/${GITHUB_REPOSITORY}/tags" --jq '.[].name' | head -10
+          gh api "repos/${GITHUB_REPOSITORY}/tags" --jq '.[0:10][].name'

@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       run_id:
-        description: 'Build workflow run ID containing the firmware artifact (empty = latest successful run)'
+        description: "Build workflow run ID containing the firmware artifact (empty = latest successful run)"
         type: string
-        default: ''
+        default: ""
 
 permissions:
   actions: read
@@ -30,18 +30,44 @@ jobs:
           INPUT_RUN_ID: ${{ inputs.run_id }}
         run: |
           set -euo pipefail
+          artifact_for_run() {
+            local info run_number run_attempt artifact artifact_id
+            info="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${1}" 2>/dev/null || true)"
+            [ -n "$info" ] || return 1
+            run_number="$(jq -r '.run_number' <<<"$info")"
+            run_attempt="$(jq -r '.run_attempt' <<<"$info")"
+            artifact="ax3000t-mtkuboot-${run_number}-${run_attempt}"
+            artifact_id="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${1}/artifacts?per_page=100" \
+              --jq ".artifacts[] | select(.name == \"${artifact}\" and (.expired | not)) | .id" 2>/dev/null || true)"
+            [ -n "$artifact_id" ] || return 1
+            printf '%s\n' "$artifact"
+          }
           RUN_ID="$INPUT_RUN_ID"
-          if [ -z "$RUN_ID" ]; then
-            RUN_ID="$(gh run list --workflow build-patched-ax3000t.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId')"
+          if [ -n "$RUN_ID" ] && ! [[ "$RUN_ID" =~ ^[0-9]+$ ]]; then
+            echo "run_id must be numeric" >&2
+            exit 1
           fi
-          [ -n "$RUN_ID" ] || { echo "no successful build run found" >&2; exit 1; }
+          if [ -z "$RUN_ID" ]; then
+            while IFS= read -r candidate; do
+              [ -n "$candidate" ] || continue
+              if artifact_for_run "$candidate" >/dev/null; then
+                RUN_ID="$candidate"
+                break
+              fi
+            done < <(gh run list --workflow build-patched-ax3000t.yml --status success --limit 100 --json databaseId --jq '.[].databaseId')
+          fi
+          [ -n "$RUN_ID" ] || { echo "no successful build run with firmware artifact found" >&2; exit 1; }
           info="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}")"
           RUN_NUMBER="$(jq -r '.run_number' <<<"$info")"
           RUN_ATTEMPT="$(jq -r '.run_attempt' <<<"$info")"
+          ARTIFACT="ax3000t-mtkuboot-${RUN_NUMBER}-${RUN_ATTEMPT}"
+          artifact_id="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/artifacts?per_page=100" \
+            --jq ".artifacts[] | select(.name == \"${ARTIFACT}\" and (.expired | not)) | .id" || true)"
+          [ -n "$artifact_id" ] || { echo "firmware artifact ${ARTIFACT} not found or expired in run ${RUN_ID}" >&2; exit 1; }
           HEAD_SHA="$(jq -r '.head_sha' <<<"$info")"
           echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
-          echo "artifact=ax3000t-mtkuboot-112m-${RUN_NUMBER}-${RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
-          echo "Resolved run ${RUN_ID}: artifact ax3000t-mtkuboot-112m-${RUN_NUMBER}-${RUN_ATTEMPT} (${HEAD_SHA})"
+          echo "artifact=${ARTIFACT}" >> "$GITHUB_OUTPUT"
+          echo "Resolved run ${RUN_ID}: artifact ${ARTIFACT} (${HEAD_SHA})"
 
       - name: Download firmware artifact
         uses: actions/download-artifact@v8
@@ -56,8 +82,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          TAG="ax3000t-mtkuboot-112m"
-          TITLE="AX3000T MTK U-Boot 112M Firmware $(date +'%Y-%m-%d')"
+          TAG="ax3000t-mtkuboot"
+          TITLE="AX3000T MTK U-Boot Firmware $(date +'%Y-%m-%d')"
           gh release delete "$TAG" --yes --cleanup-tag >/dev/null 2>&1 || true
           gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/tags/${TAG}" >/dev/null 2>&1 || true
           gh release create "$TAG" firmware/* \
