@@ -102,6 +102,12 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-ax3000t-25.12-
 
+      - name: Prepare feeds (add custom feeds)
+        working-directory: openwrt
+        run: |
+          set -euo pipefail
+          ../scripts/prepare-feeds.sh "$PWD"
+
       - name: Update and install feeds
         working-directory: openwrt
         run: |

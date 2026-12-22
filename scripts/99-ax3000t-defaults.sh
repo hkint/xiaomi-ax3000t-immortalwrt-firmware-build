@@ -77,6 +77,10 @@ done
 [ "$found_2g" -eq 1 ] || { echo 'missing 2.4 GHz Wi-Fi device' >&2; exit 1; }
 [ "$found_5g" -eq 1 ] || { echo 'missing 5 GHz Wi-Fi device' >&2; exit 1; }
 
+# Set 7dollar as default LuCI theme
+uci set luci.main.mediaurlbase='/luci-static/7dollar'
+uci commit luci
+
 # Commit the defaults before OpenWrt removes this first-boot script.
 uci commit system
 uci commit network
