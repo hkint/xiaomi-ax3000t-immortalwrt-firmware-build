@@ -37,6 +37,12 @@ done
   echo "non-UPX linux-arm64 archive not found" >&2
   exit 1
 }
-tar -xzf "$archive" --wildcards '*/sing-box' --strip-components=1 -C files/usr/bin/
+tar -tzf "$archive" > "$tmp_dir/archive-members"
+mapfile -t sing_box_members < <(grep -E '(^|/)sing-box$' "$tmp_dir/archive-members" || true)
+[ "${#sing_box_members[@]}" -eq 1 ] || {
+  echo "expected exactly one sing-box binary in archive, found ${#sing_box_members[@]}" >&2
+  exit 1
+}
+tar -xOzf "$archive" -- "${sing_box_members[0]}" > files/usr/bin/sing-box
 chmod +x files/usr/bin/sing-box
 file files/usr/bin/sing-box | grep -q 'ARM aarch64'
