@@ -102,3 +102,5 @@ uci commit system
 uci commit network
 uci commit dhcp
 uci commit wireless
+
+exit 0
