@@ -124,14 +124,57 @@ jobs:
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
+      - name: Inject sing-box-extended-lite for momo
+        working-directory: openwrt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          momo_makefiles=$(find feeds/ -path '*/momo/*' -name Makefile -print)
+          [ -n "$momo_makefiles" ] || { echo "momo Makefile not found in feeds" >&2; exit 1; }
+          while IFS= read -r makefile; do
+            sed -i 's/+sing-box//g' "$makefile"
+            if grep -q '+sing-box' "$makefile"; then
+              echo "failed to remove momo's sing-box dependency: $makefile" >&2
+              exit 1
+            fi
+          done <<< "$momo_makefiles"
+
+          mkdir -p /tmp/sb-dl files/usr/bin
+          gh release download -R MANCrimSon/sing-box-extended-lite \
+            --pattern '*linux-arm64.tar.gz' \
+            --dir /tmp/sb-dl
+          shopt -s nullglob
+          tar_file=
+          for candidate in /tmp/sb-dl/*linux-arm64.tar.gz; do
+            case "$candidate" in
+              *upx*) continue ;;
+            esac
+            tar_file="$candidate"
+            break
+          done
+          [ -n "$tar_file" ] || { echo "non-UPX linux-arm64 archive not found" >&2; exit 1; }
+          tar -xzf "$tar_file" --wildcards '*/sing-box' --strip-components=1 -C files/usr/bin/
+          chmod +x files/usr/bin/sing-box
+          file files/usr/bin/sing-box | grep -q 'ARM aarch64'
+          rm -rf /tmp/sb-dl
+
       - name: Configure AX3000T MTK U-Boot profile
         run: |
           set -euo pipefail
           cd openwrt
           ../scripts/prepare-build.sh "$PWD" "$GITHUB_WORKSPACE/configs/ax3000t-mtkuboot-minimal.config"
+          sed -i '/^CONFIG_PACKAGE_sing-box=/d; /^# CONFIG_PACKAGE_sing-box is not set$/d' .config
           make defconfig
 
           grep -qx 'CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_xiaomi_mi-router-ax3000t-mtkuboot=y' .config
+          grep -qx 'CONFIG_PACKAGE_momo=y' .config
+          grep -qx 'CONFIG_PACKAGE_luci-app-momo=y' .config
+          if grep -qx 'CONFIG_PACKAGE_sing-box=y' .config; then
+            echo "official sing-box package must not be selected" >&2
+            exit 1
+          fi
           grep -qx 'CONFIG_PACKAGE_kmod-mt_wifi=y' .config
           grep -qx 'CONFIG_PACKAGE_luci-app-mtwifi-cfg=y' .config
           while IFS= read -r pkg; do
