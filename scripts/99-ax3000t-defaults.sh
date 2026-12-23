@@ -84,6 +84,14 @@ done
 
 # Set 7dollar as default LuCI theme
 uci set luci.main.mediaurlbase='/luci-static/7dollar'
+
+# Set default language to Chinese (Simplified)
+uci set luci.main.lang='zh_cn'
+
+# Set timezone to Asia/Shanghai (CST-8) and enable 24-hour time format
+uci set system.@system[0].zonename='Asia/Shanghai'
+uci set system.@system[0].timezone='CST-8'
+
 uci commit luci
 
 # Mark defaults as applied so sysupgrade does not overwrite user settings.
