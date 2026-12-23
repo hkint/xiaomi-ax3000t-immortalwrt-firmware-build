@@ -1,4 +1,4 @@
-name: Build AX3000T (patched MTK Wi-Fi)
+name: Build AX3000T
 
 on:
   workflow_dispatch:
