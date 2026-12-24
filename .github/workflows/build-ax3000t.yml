@@ -124,10 +124,10 @@ jobs:
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
-      - name: Inject sing-box-extended-lite for momo
+      - name: Inject official sing-box for momo
         env:
           GH_TOKEN: ${{ github.token }}
-        run: scripts/install-sing-box-extended-lite.sh "$GITHUB_WORKSPACE/openwrt"
+        run: scripts/install-sing-box.sh "$GITHUB_WORKSPACE/openwrt"
 
       - name: Configure AX3000T MTK U-Boot profile
         run: >-

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Install the ARM64 sing-box-extended-lite binary for momo in an OpenWrt tree.
-SRC="${1:?usage: install-sing-box-extended-lite.sh <openwrt-src>}"
+# Install the latest official ARM64 musl sing-box binary for momo in an OpenWrt tree.
+SRC="${1:?usage: install-sing-box.sh <openwrt-src>}"
 cd "$SRC"
 
 mapfile -d '' -t momo_makefiles < <(find feeds/ -path '*/momo/*' -name Makefile -print0)
@@ -21,22 +21,15 @@ done
 tmp_dir="$(mktemp -d)"
 trap 'rm -rf "$tmp_dir"' EXIT
 mkdir -p files/usr/bin
-gh release download -R MANCrimSon/sing-box-extended-lite \
-  --pattern '*linux-arm64.tar.gz' \
+gh release download -R SagerNet/sing-box \
+  --pattern '*linux-arm64-musl.tar.gz' \
   --dir "$tmp_dir"
-shopt -s nullglob
-archive=
-for candidate in "$tmp_dir"/*linux-arm64.tar.gz; do
-  case "$candidate" in
-    *upx*) continue ;;
-  esac
-  archive="$candidate"
-  break
-done
-[ -n "$archive" ] || {
-  echo "non-UPX linux-arm64 archive not found" >&2
+mapfile -t archives < <(find "$tmp_dir" -maxdepth 1 -type f -name '*linux-arm64-musl.tar.gz' -print)
+[ "${#archives[@]}" -eq 1 ] || {
+  echo "expected exactly one official linux-arm64-musl archive, found ${#archives[@]}" >&2
   exit 1
 }
+archive="${archives[0]}"
 tar -tzf "$archive" > "$tmp_dir/archive-members"
 mapfile -t sing_box_members < <(grep -E '(^|/)sing-box$' "$tmp_dir/archive-members" || true)
 [ "${#sing_box_members[@]}" -eq 1 ] || {

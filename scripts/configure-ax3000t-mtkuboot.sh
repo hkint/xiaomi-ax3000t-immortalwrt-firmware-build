@@ -11,7 +11,7 @@ FRAGMENT="$(cd -- "$(dirname -- "$FRAGMENT")" && pwd)/$(basename -- "$FRAGMENT")
 "$SCRIPT_DIR/prepare-build.sh" "$SRC" "$FRAGMENT"
 cd "$SRC"
 
-# momo provides its own sing-box-extended-lite binary; never select the upstream package.
+# The official sing-box binary is injected for momo; never select the OpenWrt package.
 sed -i '/^CONFIG_PACKAGE_sing-box=/d; /^# CONFIG_PACKAGE_sing-box is not set$/d' .config
 make defconfig
 
